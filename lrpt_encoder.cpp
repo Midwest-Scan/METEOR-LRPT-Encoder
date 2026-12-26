@@ -417,26 +417,28 @@ struct AOS_Packer {
         reset_frame();
     }
 
-    // XOR CCSDS PN
+    // XOR CCSDS PN (1020 bytes = 4 * 255-byte PN periods)
     static inline void prbs_xor_payload(uint8_t* f1024) {
         uint8_t* p = f1024 + 4;
-        for (size_t i = 0; i < 1020; ++i)
-            p[i] ^= CCSDS_PN[i % 255];
+        for (size_t blk = 0; blk < 4; ++blk, p += 255) {
+            for (size_t i = 0; i < 255; ++i)
+                p[i] ^= CCSDS_PN[i];
+        }
     }
 
-    // In-place NRZ-M on packed bytes
+    // In-place NRZ-M on packed bytes (SWAR MSB-to-LSB prefix-XOR per byte)
     inline void nrzm_encode_inplace(uint8_t* data, size_t n) {
+        uint8_t prev = nrzm_prev & 1u;
         for (size_t j = 0; j < n; ++j) {
-            uint8_t in = data[j];
-            uint8_t out = 0;
-            for (int b = 7; b >= 0; --b) {
-                uint8_t bit = static_cast<uint8_t>((in >> b) & 1);
-                uint8_t s = static_cast<uint8_t>(bit ^ (nrzm_prev & 1));
-                nrzm_prev = s; // previous OUTPUT bit
-                out |= static_cast<uint8_t>(s << b);
-            }
-            data[j] = out;
+            uint8_t x = data[j];
+            x ^= static_cast<uint8_t>(x >> 1);
+            x ^= static_cast<uint8_t>(x >> 2);
+            x ^= static_cast<uint8_t>(x >> 4);
+            x ^= static_cast<uint8_t>(0u - prev);
+            data[j] = x;
+            prev = x & 1u;
         }
+        nrzm_prev = prev;
     }
 
     void reset_frame() {
